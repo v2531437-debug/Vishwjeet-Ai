@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Vishwajeet AI</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,sans-serif}
+body{background:#0b1220;color:#eef2f7;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid #223}
+header b{flex:1;font-size:19px}
+button{background:#1b2740;color:#eef2f7;border:0;border-radius:12px;padding:10px 14px;font-size:15px}
+#menu{position:fixed;inset:0 25% 0 0;max-width:320px;background:#101a2e;padding:16px;display:none;flex-direction:column;gap:8px;overflow:auto;z-index:2}
+#menu.open{display:flex}
+#menu button{text-align:left}
+#chat{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.user{align-self:flex-end;background:#0f766e}
+.model,.note{align-self:flex-start;background:#1b2740}
+#file{display:none}
+#fname{font-size:13px;color:#94a3b8;padding:0 14px}
+footer{display:flex;gap:6px;padding:10px}
+textarea{flex:1;min-width:0;resize:none;background:#1b2740;color:#eef2f7;border:0;border-radius:12px;padding:10px;font-size:16px}
+#send{background:#0f766e}
+</style>
+</head>
+<body>
+<header><button id="open">☰</button><b>Vishwajeet AI</b><button id="new">+ नया</button></header>
+<nav id="menu">
+  <button id="close">✕ बंद करें</button>
+  <p>पुरानी चैट</p>
+  <div id="list" style="display:flex;flex-direction:column;gap:6px"></div>
+</nav>
+<main id="chat"></main>
+<div id="fname"></div>
+<footer>
+  <button id="attach" aria-label="फ़ाइल">📎</button>
+  <input type="file" id="file" accept="image/*,application/pdf,text/plain,text/csv">
+  <button id="mic" aria-label="बोलें">🎤</button>
+  <textarea id="text" rows="1" placeholder="कुछ भी पूछिए..."></textarea>
+  <button id="send">➤</button>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let chats=[];try{chats=JSON.parse(store.get('chats'))||[]}catch(e){}
+let cur={title:'',msgs:[]},file=null,busy=false;
+function bubble(cls,t){const d=document.createElement('div');d.className='m '+cls;d.textContent=t;$('chat').appendChild(d);$('chat').scrollTop=1e9;return d}
+function render(){
+  $('chat').textContent='';
+  if(!cur.msgs.length)bubble('note','नमस्ते! 👋 कुछ भी पूछिए।');
+  cur.msgs.forEach(m=>bubble(m.role,m.show));
+}
+function list(){
+  $('list').textContent='';
+  chats.forEach(c=>{const b=document.createElement('button');b.textContent=c.title;b.onclick=()=>{if(busy)return;cur=c;render();$('menu').classList.remove('open')};$('list').appendChild(b)});
+}
+function save(){
+  if(!chats.includes(cur))chats.unshift(cur);
+  chats=chats.slice(0,20);
+  store.set('chats',JSON.stringify(chats.map(c=>({title:c.title,msgs:c.msgs.map(m=>({role:m.role,show:m.show,parts:m.parts.filter(p=>p.text)}))}))));
+  list();
+}
+$('open').onclick=()=>$('menu').classList.add('open');
+$('close').onclick=()=>$('menu').classList.remove('open');
+$('new').onclick=()=>{if(busy)return;cur={title:'',msgs:[]};render()};
+$('attach').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(f.size>4e6){alert('4 MB से छोटी फ़ाइल चुनें');return}
+  const r=new FileReader();
+  r.onload=()=>{file={name:f.name,part:{inlineData:{mimeType:f.type||'text/plain',data:r.result.split(',')[1]}}};$('fname').textContent='📎 '+f.name};
+  r.readAsDataURL(f);
+};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('mic').onclick=()=>{
+  if(!SR){alert('इस ब्राउज़र में आवाज़ सपोर्ट नहीं है');return}
+  const r=new SR();r.lang='hi-IN';
+  r.onresult=e=>{$('text').value+=e.results[0][0].transcript};
+  r.onerror=()=>alert('माइक की अनुमति जाँचें');
+  r.start();
+};
+async function ask(contents){
+  const res=await fetch('/.netlify/functions/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents})});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(data.error||('सर्वर नहीं मिला ('+res.status+')'));
+  return data.reply;
+}
+async function send(){
+  const t=$('text').value.trim();
+  if(busy||(!t&&!file))return;
+  busy=true;
+  const msg={role:'user',show:t+(file?'\n📎 '+file.name:''),parts:[{text:t||'इस फ़ाइल को समझाइए'}]};
+  if(file)msg.parts.push(file.part);
+  const sent=file;
+  cur.msgs.push(msg);cur.title=cur.title||msg.show.slice(0,30);
+  $('text').value='';$('fname').textContent='';file=null;$('file').value='';
+  render();const wait=bubble('model','सोच रहा हूँ...');
+  try{
+    const a=await ask(cur.msgs.map(m=>({role:m.role,parts:m.parts})));
+    cur.msgs.push({role:'model',show:a.replace(/\*\*/g,''),parts:[{text:a}]});
+    save();render();
+  }catch(e){
+    cur.msgs.pop();$('text').value=t;file=sent;if(sent)$('fname').textContent='📎 '+sent.name;
+    wait.textContent='⚠️ '+e.message;
+  }
+  busy=false;
+}
+$('send').onclick=send;
+render();list();
+</script>
+</body>
+</html>
